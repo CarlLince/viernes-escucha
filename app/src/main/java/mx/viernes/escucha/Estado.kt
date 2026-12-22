@@ -22,4 +22,10 @@ object Estado {
 
     /** Lo activa FinReceiver cuando Viernes termina. */
     @Volatile var reanudar = false
+
+    /** El chat está abierto y se puede despertar con solo decir «viernes», sin aplausos. */
+    @Volatile var modoChat = false
+
+    /** Qué hace el chat: reposo, escuchando, pensando o hablando. */
+    @Volatile var faseChat = "reposo"
 }

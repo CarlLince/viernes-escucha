@@ -39,13 +39,28 @@ class EscuchaService : Service() {
         const val EXTRA_MINUTOS = "minutos"
         const val EXTRA_SEGUNDOS_VENTANA = "segundos_ventana"
         const val ACCION_DETENER = "mx.viernes.escucha.DETENER"
+        const val ACCION_CHAT = "mx.viernes.escucha.CHAT"
+        const val ACCION_ALTERNAR_CHAT = "mx.viernes.escucha.ALTERNAR_CHAT"
         private const val CANAL = "escucha"
         private const val ID_NOTIFICACION = 1
         private const val FRECUENCIA = 16000
         private const val TAMANO_BLOQUE = 512
         private const val VENTANA_PALABRA_MS = 5000
-        private const val PAUSA_MAXIMA_MS = 10 * 60 * 1000L
+        const val PAUSA_MAXIMA_MS = 10 * 60 * 1000L
         private const val DESCANSO_MS = 10_000L
+        private const val DESCANSO_CHAT_MS = 1_200L
+        private const val CHAT_MAXIMO_MS = 24 * 60 * 60 * 1000L
+
+        /** Para oír «viernes» hacen falta el modelo de voz y el permiso del micrófono. */
+        fun puedeOir(contexto: android.content.Context): Boolean =
+            contexto.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+                ModeloVoz.instalado(contexto)
+
+        /** Con el chat abierto: oír «viernes» sin aplausos. Hay que llamarla con la app a la vista. */
+        fun iniciarEnChat(contexto: android.content.Context) {
+            if (!Ajustes.oirEnChat(contexto) || !puedeOir(contexto)) return
+            contexto.startForegroundService(Intent(contexto, EscuchaService::class.java).setAction(ACCION_CHAT))
+        }
 
         @Volatile
         var ventanaHastaMs: Long = 0L
@@ -106,6 +121,11 @@ class EscuchaService : Service() {
 
     @Volatile private var detener = false
     private var hilo: Thread? = null
+    @Volatile private var finMs = 0L
+    @Volatile private var sinHorario = false
+
+    /** La escucha existe solo por el chat y termina con él. */
+    @Volatile private var porChat = false
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -115,8 +135,20 @@ class EscuchaService : Service() {
             if (hilo?.isAlive == true) detener = true else terminar()
             return START_NOT_STICKY
         }
-        if (hilo?.isAlive == true) return START_NOT_STICKY
+        if (intent?.action == ACCION_CHAT) {
+            escucharChat()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACCION_ALTERNAR_CHAT) {
+            alternarChat()
+            return START_NOT_STICKY
+        }
+        if (hilo?.isAlive == true) {
+            if (porChat) seguirSinChat(intent?.getIntExtra(EXTRA_MINUTOS, 0) ?: 0)
+            return START_NOT_STICKY
+        }
 
+        porChat = false
         iniciarEnPrimerPlano()
 
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -128,16 +160,14 @@ class EscuchaService : Service() {
         val segVentana = intent?.getIntExtra(EXTRA_SEGUNDOS_VENTANA, 0) ?: 0
         val soloVentana = segVentana > 0
 
-        val finMs = if (soloVentana) {
+        val fin = if (soloVentana) {
             System.currentTimeMillis() + segVentana * 1000L + 2000L
         } else {
             calcularFin(minutos)
         }
 
-        if (finMs == null) {
-            val ini = Ajustes.horaInicio(this)
-            val fin = Ajustes.horaFin(this)
-            Estado.mensaje = "Fuera de horario ($ini:00 a $fin:00). Usa «Probar 30 minutos»."
+        if (fin == null) {
+            Estado.mensaje = fueraDeHorario()
             terminar()
             return START_NOT_STICKY
         }
@@ -146,17 +176,78 @@ class EscuchaService : Service() {
             ventanaHastaMs = System.currentTimeMillis() + segVentana * 1000L
         }
 
-        tomarWakeLock(finMs)
+        arrancarBucle(fin, minutos > 0 || soloVentana, soloVentana)
+        return START_NOT_STICKY
+    }
+
+    private fun fueraDeHorario(): String =
+        "Fuera de horario (${Ajustes.horaInicio(this)}:00 a ${Ajustes.horaFin(this)}:00). Usa «Probar 30 minutos»."
+
+    private fun arrancarBucle(fin: Long, sinHora: Boolean, soloVentana: Boolean) {
+        finMs = fin
+        sinHorario = sinHora
+        tomarWakeLock(fin)
         detener = false
         Estado.escuchando = true
         Estado.pausaHastaMs = 0L
         Estado.reanudar = false
         Estado.mensaje = ""
-        val nuevo = Thread({ bucle(finMs, minutos > 0 || soloVentana, soloVentana) }, "escucha-viernes")
+        val nuevo = Thread({ bucle(soloVentana) }, "escucha-viernes")
         hilo = nuevo
         nuevo.start()
-        return START_NOT_STICKY
     }
+
+    // ---------------------------------------------------------------- modo chat
+
+    private fun escucharChat() {
+        Estado.modoChat = true
+        if (hilo?.isAlive != true) {
+            porChat = true
+            try {
+                // Misma notificación que ChatService: en la barra solo se ve una.
+                startForeground(
+                    ChatNotificacion.ID, ChatNotificacion.construir(this), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+            } catch (e: Exception) {
+                Estado.mensaje = "Android no dejó abrir el micrófono para el chat: " + e.message
+                terminar()
+                return
+            }
+            arrancarBucle(System.currentTimeMillis() + CHAT_MAXIMO_MS, true, false)
+        }
+        ChatService.refrescar()
+    }
+
+    /** Botón «Oírme / No oírme» de la notificación. */
+    private fun alternarChat() {
+        val encender = !ChatNotificacion.oyendo(this)
+        Ajustes.guardarOirEnChat(this, encender)
+        if (encender) {
+            escucharChat()
+        } else {
+            Estado.modoChat = false // el bucle lo ve y suelta el micrófono
+            ChatService.refrescar()
+            if (hilo?.isAlive != true) stopSelf()
+        }
+    }
+
+    /** Escuchaba solo por el chat y ahora piden la escucha normal: sigue la misma, aunque el chat se cierre. */
+    private fun seguirSinChat(minutos: Int) {
+        val fin = calcularFin(minutos)
+        if (fin == null) {
+            Estado.mensaje = fueraDeHorario()
+            return
+        }
+        finMs = fin
+        sinHorario = minutos > 0
+        porChat = false
+        tomarWakeLock(fin)
+        iniciarEnPrimerPlano()
+    }
+
+    /** Con el chat abierto la escucha sigue aunque se acabe el horario. */
+    private fun vigente(): Boolean =
+        Estado.modoChat || (!porChat && System.currentTimeMillis() < finMs)
 
     override fun onDestroy() {
         detener = true
@@ -204,6 +295,7 @@ class EscuchaService : Service() {
     }
 
     private fun tomarWakeLock(hastaMs: Long) {
+        liberarWakeLock()
         val gestor = getSystemService(PowerManager::class.java)
         val bloqueo = gestor.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "viernes:escucha")
         bloqueo.setReferenceCounted(false)
@@ -225,6 +317,7 @@ class EscuchaService : Service() {
         liberarWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+        ChatService.refrescar()
     }
 
     // ---------------------------------------------------------------- audio
@@ -336,7 +429,7 @@ class EscuchaService : Service() {
         }
     }
 
-    private fun bucle(finMs: Long, sinHorario: Boolean, soloVentana: Boolean = false) {
+    private fun bucle(soloVentana: Boolean) {
         val modelo = cargarModelo()
         val reconocedor = if (modelo != null) crearReconocedor(modelo) else null
         var recVentana: Recognizer? = null
@@ -359,6 +452,8 @@ class EscuchaService : Service() {
             var desconocidos = 0
             var descansoHastaMs = 0L
             var enModoVentana = false
+            var sinPalabra = modelo == null // no hay con qué reconocer «viernes»
+            val puerta = PuertaVoz()
             Estado.fase = "Esperando aplausos"
 
             // Cierra la ventana de la palabra sin activar Viernes y se toma un descanso.
@@ -370,24 +465,27 @@ class EscuchaService : Service() {
                 Estado.fase = "Descanso"
             }
 
-            while (!detener && System.currentTimeMillis() < finMs) {
-                if (!sinHorario && !dentroDeHorario()) {
+            while (!detener && vigente()) {
+                if (!Estado.modoChat && !sinHorario && !dentroDeHorario()) {
                     Estado.mensaje = "Terminó el horario de escucha."
                     break
                 }
-                if (soloVentana && ventanaHastaMs == 0L) {
+                if (soloVentana && ventanaHastaMs == 0L && !Estado.modoChat) {
                     break
                 }
                 val ahoraMs = System.currentTimeMillis()
-                if (ventanaHastaMs > ahoraMs) {
+                if (Estado.modoChat && wakeLock?.isHeld != true) tomarWakeLock(ahoraMs + 60 * 60_000L)
+                if (ventanaHastaMs > ahoraMs || (Estado.modoChat && !sinPalabra)) {
                     if (!enModoVentana) {
                         if (modelo != null) {
                             recVentana = crearReconocedorSoloViernes(modelo)
                             if (recVentana != null) {
                                 enModoVentana = true
                                 esperandoPalabra = false
-                                Estado.fase = "Escuchando «viernes» (ventana temporal)"
+                                puerta.reiniciar()
+                                Estado.fase = if (Estado.modoChat) "Escuchando «viernes» (chat)" else "Escuchando «viernes» (ventana temporal)"
                             } else {
+                                sinPalabra = true
                                 ventanaHastaMs = 0L
                             }
                         } else {
@@ -413,7 +511,7 @@ class EscuchaService : Service() {
                     Estado.fase = "En pausa (Viernes en marcha)"
                     while (!detener && !Estado.reanudar &&
                         System.currentTimeMillis() < Estado.pausaHastaMs &&
-                        System.currentTimeMillis() < finMs
+                        vigente()
                     ) {
                         val oyente = MicServidor.cliente
                         if (oyente != null) {
@@ -424,10 +522,10 @@ class EscuchaService : Service() {
                     }
                     Estado.pausaHastaMs = 0L
                     Estado.reanudar = false
-                    if (detener || System.currentTimeMillis() >= finMs) break
+                    if (detener || !vigente()) break
                     detector.reiniciar()
                     esperandoPalabra = false
-                    descansoHastaMs = System.currentTimeMillis() + DESCANSO_MS
+                    descansoHastaMs = System.currentTimeMillis() + (if (Estado.modoChat) DESCANSO_CHAT_MS else DESCANSO_MS)
                     Estado.fase = "Descanso"
                     grabador.startRecording()
                     continue
@@ -446,15 +544,30 @@ class EscuchaService : Service() {
                     Estado.fase = "Esperando aplausos"
                 }
 
-                if (enModoVentana && recVentana != null) {
-                    if (recVentana.acceptWaveForm(bloque, TAMANO_BLOQUE)) {
-                        if (evaluarPalabra(recVentana.result) == 1) {
-                            enModoVentana = false
-                            recVentana.close()
-                            recVentana = null
-                            ventanaHastaMs = 0L
-                            activarVentana()
+                val palabra = recVentana
+                if (enModoVentana && palabra != null) {
+                    var dicho = false
+                    if (!Estado.modoChat) {
+                        dicho = palabra.acceptWaveForm(bloque, TAMANO_BLOQUE) && evaluarPalabra(palabra.result) == 1
+                    } else if (Estado.faseChat == "hablando") {
+                        // Es la voz de Viernes por el altavoz: no debe despertarse a sí mismo.
+                        puerta.reiniciar()
+                        palabra.reset()
+                    } else {
+                        val paso = puerta.pasar(bloque) {
+                            if (palabra.acceptWaveForm(it, it.size) && evaluarPalabra(palabra.result) == 1) dicho = true
                         }
+                        if (paso == PuertaVoz.Paso.SE_CIERRA) {
+                            if (evaluarPalabra(palabra.finalResult) == 1) dicho = true
+                            palabra.reset()
+                        }
+                    }
+                    if (dicho) {
+                        enModoVentana = false
+                        palabra.close()
+                        recVentana = null
+                        ventanaHastaMs = 0L
+                        activarVentana()
                     }
                 } else {
                     val dobleAplauso = detector.procesar(bloque, TAMANO_BLOQUE)
@@ -549,6 +662,8 @@ class EscuchaService : Service() {
                 pitido()
                 Estado.reanudar = false
                 Estado.pausaHastaMs = System.currentTimeMillis() + PAUSA_MAXIMA_MS
+            } else if (Estado.modoChat) {
+                Estado.mensaje = "Oí «viernes», pero el chat no contestó."
             } else {
                 activar("palabra clave (ventana)")
             }

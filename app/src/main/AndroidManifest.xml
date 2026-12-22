@@ -19,6 +19,7 @@
     <application
         android:usesCleartextTraffic="true"
         android:allowBackup="false"
+        android:icon="@drawable/ic_viernes"
         android:label="Viernes Escucha"
         android:theme="@android:style/Theme.DeviceDefault">
 
@@ -63,6 +64,30 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="viernes" android:host="cara" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".ChatService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Notificación para responder al chat de Viernes mientras está abierto" />
+        </service>
+        <activity
+            android:name=".ChatActivity"
+            android:exported="true"
+            android:label="Chat de Viernes"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="viernes" android:host="chat" />
             </intent-filter>
         </activity>
 

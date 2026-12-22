@@ -56,6 +56,11 @@ class MainActivity : Activity() {
         agregarBoton(raiz, "Probar enlace con Termux") { probarEnlace() }
         agregarBoton(raiz, "Lanzar Viernes ahora") { lanzarViernes() }
 
+        agregarTexto(raiz, "Chat", true)
+        agregarTexto(raiz, "Deja una notificación para escribirle desde cualquier app. Necesita «Vincular pantalla con Termux», más abajo.")
+        agregarBoton(raiz, "Abrir el chat") { startActivity(Intent(this, ChatActivity::class.java)) }
+        agregarBoton(raiz, "Cerrar el chat") { cerrarChat() }
+
         agregarTexto(raiz, "Ajustes", true)
         agregarTexto(raiz, "Comando que se ejecuta en Termux")
         comandoCampo = agregarCampo(raiz, "Comando", Ajustes.comando(this), InputType.TYPE_CLASS_TEXT)
@@ -152,6 +157,13 @@ class MainActivity : Activity() {
         guardar()
         val error = TermuxLauncher.lanzar(this, Ajustes.comando(this))
         aviso(error ?: "Enviado. Debe abrirse Termux con Viernes.")
+    }
+
+    private fun cerrarChat() {
+        Thread {
+            val r = ChatCliente.pedir(applicationContext, "POST", "/api/cerrar", org.json.JSONObject())
+            handler.post { aviso(if (r.codigo == 200) "Chat cerrado" else "El chat no estaba abierto") }
+        }.start()
     }
 
     private fun iniciar(minutos: Int) {

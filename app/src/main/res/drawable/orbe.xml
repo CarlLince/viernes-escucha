@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Orbe de Viernes: núcleo y anillo discontinuo. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#4CC4FF"
+        android:pathData="M54,41a13,13 0 1,0 0.01,0z" />
+    <path
+        android:strokeColor="#4CC4FF"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:pathData="M67.12,35.26A22.9,22.9 0 0,1 76.55,50.02M76.55,57.98A22.9,22.9 0 0,1 67.12,72.74M57.98,76.55A22.9,22.9 0 0,1 40.88,72.74M35.26,67.12A22.9,22.9 0 0,1 31.45,50.02M35.26,40.88A22.9,22.9 0 0,1 50.02,31.45" />
+</vector>

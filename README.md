@@ -11,6 +11,18 @@ que arranque Viernes (`~/viernes/viernes.py`) y se pausa hasta que Viernes termi
   de micrófono desde segundo plano, así que cada mañana hay que tocar «Iniciar en horario».
 - Sin modelo de voz instalado funciona en modo de prueba: dos aplausos lanzan Viernes directamente.
 
+## Chat de Viernes
+
+Con `viernes --chat` en marcha (o con el botón **Abrir el chat**, que lo arranca en Termux) la app muestra
+el chat y deja una notificación en la barra:
+
+- **Responder** escribe a Viernes sin salir de lo que estés haciendo.
+- **Activar voz / Quitar voz** decide si lee sus respuestas en voz alta.
+- **Oírme / No oírme** decide si se despierta con solo decir «viernes», sin aplausos. Solo reconoce cuando hay
+  sonido, pero tener el micrófono abierto gasta algo más de batería.
+
+Necesita la app vinculada con **Vincular pantalla con Termux**. La notificación se quita sola al cerrar el chat.
+
 ## Instalar
 
 1. En GitHub, pestaña **Actions**: la compilación corre sola al subir cambios. Cuando termine,

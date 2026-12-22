@@ -11,6 +11,9 @@ object Ajustes {
         "source ~/.bashrc; cd ~/viernes && python viernes.py; " +
             "am broadcast -a mx.viernes.escucha.FIN -p mx.viernes.escucha > /dev/null 2>&1"
 
+    /** Deja el chat en marcha en Termux, sin abrir ninguna ventana. */
+    const val COMANDO_CHAT = "source ~/.bashrc; cd ~/viernes && python viernes.py --chat --sin-abrir"
+
     private fun prefs(c: Context) = c.getSharedPreferences("ajustes", Context.MODE_PRIVATE)
 
     fun comando(c: Context): String =
@@ -39,6 +42,13 @@ object Ajustes {
             .putInt("sensibilidad", sensibilidad.coerceIn(1, 5))
             .putInt("aplausos", if (aplausos >= 3) 3 else 2)
             .apply()
+    }
+
+    /** Con el chat abierto, oír todo el tiempo si dicen «viernes». Se cambia desde la notificación. */
+    fun oirEnChat(c: Context): Boolean = prefs(c).getBoolean("oirEnChat", true)
+
+    fun guardarOirEnChat(c: Context, valor: Boolean) {
+        prefs(c).edit().putBoolean("oirEnChat", valor).apply()
     }
 
     /** Casilla general: si está apagada, el servicio de pantalla no obedece a nadie. */
