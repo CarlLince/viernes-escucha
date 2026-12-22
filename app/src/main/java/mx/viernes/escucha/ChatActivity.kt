@@ -6,12 +6,15 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.View
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -28,6 +31,7 @@ class ChatActivity : Activity() {
     companion object {
         /** La abrió la notificación: hay que mostrar la conversación que se veía en ella. */
         const val DESDE_AVISO = "desde_aviso"
+        private const val PEDIR_ARCHIVOS = 3
     }
 
     private lateinit var web: WebView
@@ -38,6 +42,7 @@ class ChatActivity : Activity() {
     private var visible = false
     private var permisosPedidos = false
     private var modeloAvisado = false
+    private var esperaArchivos: ValueCallback<Array<Uri>>? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -67,6 +72,28 @@ class ChatActivity : Activity() {
                 return true
             }
         }
+        web.webChromeClient = object : WebChromeClient() {
+            // Botones de fotos y documentos del chat.
+            override fun onShowFileChooser(
+                view: WebView, respuesta: ValueCallback<Array<Uri>>, opciones: FileChooserParams
+            ): Boolean {
+                esperaArchivos?.onReceiveValue(null)
+                esperaArchivos = respuesta
+                val soloFotos = opciones.acceptTypes.any { it.startsWith("image/") }
+                val intent = Intent(Intent.ACTION_GET_CONTENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(if (soloFotos) "image/*" else "*/*")
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, opciones.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+                return try {
+                    startActivityForResult(Intent.createChooser(intent, if (soloFotos) "Elige fotos" else "Elige documentos"), PEDIR_ARCHIVOS)
+                    true
+                } catch (e: Exception) {
+                    esperaArchivos = null
+                    Toast.makeText(this@ChatActivity, "No hay una app para elegir archivos.", Toast.LENGTH_LONG).show()
+                    false
+                }
+            }
+        }
         letrero = TextView(this)
         letrero.setTextColor(Color.rgb(138, 162, 177))
         letrero.textSize = 16f
@@ -83,6 +110,24 @@ class ChatActivity : Activity() {
         web.visibility = View.INVISIBLE
     }
 
+    @Deprecated("Activity sin AndroidX: es la forma disponible")
+    override fun onActivityResult(codigo: Int, resultado: Int, datos: Intent?) {
+        if (codigo != PEDIR_ARCHIVOS) return
+        val elegidos = ArrayList<Uri>()
+        if (resultado == RESULT_OK && datos != null) {
+            val varios = datos.clipData
+            if (varios != null) {
+                for (i in 0 until varios.itemCount) varios.getItemAt(i).uri?.let { elegidos.add(it) }
+            } else {
+                datos.data?.let { elegidos.add(it) }
+            }
+        }
+        // Solo lo que entrega el selector de Android; nunca rutas internas de esta app.
+        val validos = elegidos.filter { it.scheme == "content" && it.authority?.startsWith(packageName) != true }
+        esperaArchivos?.onReceiveValue(if (validos.isEmpty()) null else validos.toTypedArray())
+        esperaArchivos = null
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -92,6 +137,7 @@ class ChatActivity : Activity() {
         super.onResume()
         visible = true
         ChatService.viendoChat = cargada
+        CaraFlotanteService.ajustar()
         // Un enlace viernes://chat puede venir de cualquier página: ese no arranca nada en Termux.
         conectar(intent?.action != Intent.ACTION_VIEW)
     }
@@ -99,6 +145,7 @@ class ChatActivity : Activity() {
     override fun onPause() {
         visible = false
         ChatService.viendoChat = false
+        CaraFlotanteService.ajustar()
         super.onPause()
     }
 
@@ -175,6 +222,7 @@ class ChatActivity : Activity() {
         web.visibility = View.VISIBLE
         if (!visible) return // se fue a otra app mientras conectaba: desde ahí no se puede abrir el micrófono
         ChatService.viendoChat = true
+        CaraFlotanteService.ajustar()
         ChatService.iniciar(this)
         avisarSiFaltaModelo()
         if (!pedirPermisos()) EscuchaService.iniciarEnChat(this)

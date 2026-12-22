@@ -18,6 +18,7 @@ import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.graphics.drawable.Icon
+import android.os.Build
 
 /**
  * La notificación del chat: se responde desde ella, enciende o apaga la voz y muestra qué hace Viernes.
@@ -34,7 +35,11 @@ object ChatNotificacion {
     /** Lo último que se sabe del chat; ChatService la reemplaza entera con cada cambio. */
     data class Mensaje(val rol: String, val texto: String, val hora: Long)
 
+    /** Un comando que espera a que el usuario toque Permitir o Rechazar. */
+    data class Permiso(val id: String, val comando: String, val explicacion: String)
+
     data class Datos(
+        val permiso: Permiso? = null,
         val conectado: Boolean = false,
         val fase: String = "reposo",
         val voz: Boolean = false,
@@ -74,6 +79,7 @@ object ChatNotificacion {
 
     private fun textoFase(c: Context, d: Datos): String = when {
         !d.conectado -> "Conectando…"
+        d.permiso != null -> "Necesito tu permiso"
         d.fase == "escuchando" -> "Te escucho…"
         d.fase == "pensando" -> "Trabajando…"
         d.fase == "hablando" -> "Hablando…"
@@ -103,7 +109,13 @@ object ChatNotificacion {
             // Android usa null para «tú».
             estilo.addMessage(sinFormato(m.texto), m.hora, if (m.rol == "usuario") null else quien)
         }
-        if (mensajes.isEmpty()) {
+        val permiso = d.permiso
+        if (permiso != null) {
+            estilo.addMessage(
+                permiso.explicacion.trimEnd('.', ' ') + ". ¿Lo permites?\n" + permiso.comando.take(300),
+                System.currentTimeMillis(), quien
+            )
+        } else if (mensajes.isEmpty()) {
             estilo.addMessage("¿Qué necesitas, jefe? Respóndeme aquí mismo.", System.currentTimeMillis(), quien)
         }
 
@@ -122,7 +134,10 @@ object ChatNotificacion {
             .setOngoing(true)
             .setOnlyAlertOnce(!alertar)
 
-        if (d.conectado) {
+        if (permiso != null) {
+            n.addAction(botonPermiso(c, permiso.id, false))
+            n.addAction(botonPermiso(c, permiso.id, true))
+        } else if (d.conectado) {
             val entrada = RemoteInput.Builder(RESPUESTA).setLabel("Escribe a Viernes").build()
             // Android escribe la respuesta dentro de este intent, así que no puede ser inmutable.
             val responder = PendingIntent.getService(
@@ -161,6 +176,22 @@ object ChatNotificacion {
             }
         }
         return n.build()
+    }
+
+    private fun botonPermiso(c: Context, id: String, permitir: Boolean): Notification.Action {
+        val intent = Intent(c, ChatService::class.java)
+            .setAction(if (permitir) ChatService.ACCION_PERMITIR else ChatService.ACCION_RECHAZAR)
+            .putExtra(ChatService.EXTRA_PERMISO, id)
+        val alTocar = PendingIntent.getService(
+            c, if (permitir) 25 else 26, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val boton = Notification.Action.Builder(
+            icono(c, if (permitir) android.R.drawable.ic_menu_save else android.R.drawable.ic_menu_close_clear_cancel),
+            if (permitir) "Permitir" else "Rechazar", alTocar
+        )
+        // Con el celular bloqueado, permitir exige desbloquearlo.
+        if (permitir && Build.VERSION.SDK_INT >= 31) boton.setAuthenticationRequired(true)
+        return boton.build()
     }
 
     private fun icono(c: Context, recurso: Int): Icon = Icon.createWithResource(c, recurso)

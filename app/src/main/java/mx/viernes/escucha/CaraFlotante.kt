@@ -75,6 +75,15 @@ private const val BASE = "http://127.0.0.1:8765"
 
 class CaraFlotanteService : Service() {
 
+    companion object {
+        private var activa: CaraFlotanteService? = null
+
+        /** Dentro del chat el orbe ya se ve arriba: la burbuja solo taparía los mensajes. */
+        fun ajustar() {
+            activa?.burbuja?.visibility = if (ChatService.viendoChat) View.GONE else View.VISIBLE
+        }
+    }
+
     private var wm: WindowManager? = null
     private var burbuja: FrameLayout? = null
     private var web: WebView? = null
@@ -258,6 +267,8 @@ class CaraFlotanteService : Service() {
 
         manager.addView(raiz, lp)
         burbuja = raiz
+        activa = this
+        ajustar()
         web = pagina
         if (pagina == null) {
             usarOrbeNativo()
@@ -306,6 +317,7 @@ class CaraFlotanteService : Service() {
 
     override fun onDestroy() {
         ui.removeCallbacksAndMessages(null)
+        activa = null
         try {
             burbuja?.let { wm?.removeView(it) }
         } catch (e: Exception) {

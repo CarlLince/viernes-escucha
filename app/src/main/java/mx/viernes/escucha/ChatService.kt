@@ -26,6 +26,9 @@ class ChatService : Service() {
         const val ACCION_RESPONDER = "mx.viernes.escucha.RESPONDER"
         const val ACCION_HABLAR = "mx.viernes.escucha.HABLAR"
         const val ACCION_CALLAR = "mx.viernes.escucha.CALLAR"
+        const val ACCION_PERMITIR = "mx.viernes.escucha.PERMITIR"
+        const val ACCION_RECHAZAR = "mx.viernes.escucha.RECHAZAR"
+        const val EXTRA_PERMISO = "permiso"
         private const val FALLOS_AL_ABRIR = 40
         private const val FALLOS_AL_CERRAR = 5
         private const val TURNO_MS = 250_000 // chat.py espera hasta 240 s a que acabe la orden anterior
@@ -74,6 +77,8 @@ class ChatService : Service() {
             }
             ACCION_HABLAR -> cambiarVoz(true)
             ACCION_CALLAR -> cambiarVoz(false)
+            ACCION_PERMITIR -> decidir(intent.getStringExtra(EXTRA_PERMISO), true)
+            ACCION_RECHAZAR -> decidir(intent.getStringExtra(EXTRA_PERMISO), false)
         }
         return START_NOT_STICKY
     }
@@ -158,9 +163,12 @@ class ChatService : Service() {
         }
         val fase = j.optString("fase", "reposo")
         val antes = ChatNotificacion.datos
+        val permiso = j.optJSONObject("permiso")?.let {
+            ChatNotificacion.Permiso(it.optString("id"), it.optString("comando"), it.optString("explicacion"))
+        }
         cambiar {
             it.copy(
-                conectado = true, fase = fase, voz = j.optBoolean("voz"), nota = j.optString("nota"),
+                conectado = true, permiso = permiso, fase = fase, voz = j.optBoolean("voz"), nota = j.optString("nota"),
                 id = j.optString("id"), mensajes = mensajes
             )
         }
@@ -172,7 +180,8 @@ class ChatService : Service() {
         val respuesta = mensajes.lastOrNull { it.rol != "usuario" }?.hora ?: 0L
         val esNueva = ultimaRespuesta >= 0 && respuesta > ultimaRespuesta
         ultimaRespuesta = respuesta
-        val alertar = esNueva && !viendoChat && !j.optBoolean("voz")
+        val pidePermiso = permiso != null && permiso.id != antes.permiso?.id
+        val alertar = !viendoChat && (pidePermiso || (esNueva && !j.optBoolean("voz")))
         if (alertar || ChatNotificacion.datos != antes) mostrar(alertar)
     }
 
@@ -218,6 +227,13 @@ class ChatService : Service() {
         Thread {
             val r = ChatCliente.pedir(this, "POST", "/api/voz", JSONObject().put("activa", activa))
             if (r.codigo != 200) aviso("No pude cambiar la voz: el chat no contesta.")
+        }.start()
+    }
+
+    private fun decidir(id: String?, permitir: Boolean) {
+        Thread {
+            val r = ChatCliente.pedir(this, "POST", "/api/permiso", JSONObject().put("id", id ?: "").put("permitir", permitir))
+            if (r.codigo != 200) aviso(r.datos.optString("error").ifEmpty { "El chat no contesta." })
         }.start()
     }
 

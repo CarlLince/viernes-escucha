@@ -2,6 +2,8 @@ package mx.viernes.escucha
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.ComponentName
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
@@ -11,12 +13,14 @@ import android.util.Base64
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.MessageDigest
+import java.text.Normalizer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -152,6 +156,7 @@ class PantallaService : AccessibilityService() {
             "escribir" -> escribir(p)
             "tecla" -> tecla(p)
             "ultima" -> ultima()
+            "abrir" -> abrir(p)
             "ventana" -> ventana(p)
             else -> fallo("Comando desconocido")
         }
@@ -176,6 +181,61 @@ class PantallaService : AccessibilityService() {
     private fun ultima(): JSONObject {
         if (ultimaApp.isEmpty()) return fallo("Aún no sé qué app estabas usando antes de Termux")
         return respuestaOk().put("app", ultimaApp).put("hace", (System.currentTimeMillis() - ultimaAppHora) / 1000)
+    }
+
+    // ---------------------------------------------------------------- abrir apps
+
+    private class App(val nombre: String, val componente: ComponentName)
+
+    /** «WhatsApp», «whats app» y «WHATSAPP» son lo mismo. */
+    private fun plano(texto: String): String =
+        Normalizer.normalize(texto.lowercase(), Normalizer.Form.NFD).replace(Regex("[^a-z0-9]"), "")
+
+    private fun appsConIcono(): List<App> {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return packageManager.queryIntentActivities(intent, 0).map {
+            App(it.loadLabel(packageManager).toString(), ComponentName(it.activityInfo.packageName, it.activityInfo.name))
+        }
+    }
+
+    /** Abre una app por su nombre o paquete y dice si de verdad quedó al frente. */
+    private fun abrir(p: JSONObject): JSONObject {
+        val pedida = p.optString("app", "").trim()
+        val clave = plano(pedida)
+        if (clave.isEmpty()) return fallo("Falta el nombre de la app")
+        val apps = appsConIcono()
+        val iguales = apps.filter { it.componente.packageName == pedida || plano(it.nombre) == clave }
+        val candidatas = iguales.ifEmpty {
+            apps.filter { plano(it.nombre).startsWith(clave) }
+        }.ifEmpty {
+            apps.filter { val n = plano(it.nombre); n.contains(clave) || (n.length >= 4 && clave.contains(n)) }
+        }.distinctBy { it.nombre }
+        if (candidatas.isEmpty()) {
+            return fallo("No hay ninguna app instalada que se llame «$pedida».").put("sin_instalar", true)
+        }
+        if (candidatas.size > 1 && iguales.isEmpty()) {
+            return fallo("Hay varias apps parecidas a «$pedida».").put("parecidas", JSONArray(candidatas.take(8).map { it.nombre }))
+        }
+        val app = candidatas[0]
+        val paquete = app.componente.packageName
+        val respuesta = respuestaOk().put("app", paquete).put("nombre", app.nombre)
+        try {
+            startActivity(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(app.componente)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            )
+        } catch (e: Exception) {
+            return respuesta.put("abierta", false).put("error", "Android no dejó abrirla: " + e.message)
+        }
+        // En algunos celulares Android la frena sin avisar: solo vale si se ve.
+        for (i in 0 until 20) {
+            Thread.sleep(200)
+            if (rootInActiveWindow?.packageName?.toString() == paquete) return respuesta.put("abierta", true)
+        }
+        return respuesta.put("abierta", false).put(
+            "error",
+            "La mandé abrir, pero no aparece. En Xiaomi activa «Mostrar ventanas emergentes mientras se ejecuta en segundo plano» para Viernes Escucha."
+        )
     }
 
     // ---------------------------------------------------------------- leer la pantalla
