@@ -5,3 +5,7 @@ local.properties
 .idea/
 *.apk
 .aider*
+# Claves de firma: nunca en el repositorio
+*.jks
+*.keystore
+*.p12

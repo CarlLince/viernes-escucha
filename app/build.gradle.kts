@@ -3,6 +3,18 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Datos que pone GitHub Actions (ver «Firma» en el README). Sin ellos se compila con la clave de
+// depuración de cada equipo, como siempre. Aquí no se escribe nunca ninguna clave ni contraseña.
+fun entorno(nombre: String): String? =
+    providers.environmentVariable(nombre).orNull?.takeIf { it.isNotBlank() }
+
+val almacenFirma = entorno("VIERNES_KEYSTORE")
+val claveFirma = entorno("VIERNES_KEYSTORE_PASSWORD")
+if ((almacenFirma == null) != (claveFirma == null)) {
+    throw GradleException("Para firmar hacen falta la clave y su contraseña, y falta una de las dos. " +
+        "En GitHub, revisa los secretos VIERNES_KEYSTORE_BASE64 y VIERNES_KEYSTORE_PASSWORD.")
+}
+
 android {
     namespace = "mx.viernes.escucha"
     compileSdk = 34
@@ -11,8 +23,22 @@ android {
         applicationId = "mx.viernes.escucha"
         minSdk = 29
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        // Android solo actualiza por encima si este número no baja: en GitHub es el número de compilación.
+        val compilacion = entorno("VIERNES_VERSION_CODE")?.toInt()
+        versionCode = compilacion ?: 1
+        versionName = if (compilacion == null) "1.0" else "1.0.$compilacion"
+    }
+
+    if (almacenFirma != null) {
+        signingConfigs {
+            // Sustituye la clave de depuración, que es la que usa assembleDebug.
+            getByName("debug") {
+                storeFile = file(almacenFirma)
+                storePassword = claveFirma
+                keyAlias = "viernes"
+                keyPassword = claveFirma
+            }
+        }
     }
 
     compileOptions {

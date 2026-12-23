@@ -24,7 +24,27 @@ jobs:
           gradle-version: 8.9
 
       - name: Compilar
-        run: gradle --no-daemon assembleDebug
+        env:
+          ALMACEN_BASE64: ${{ secrets.VIERNES_KEYSTORE_BASE64 }}
+          VIERNES_KEYSTORE_PASSWORD: ${{ secrets.VIERNES_KEYSTORE_PASSWORD }}
+          # Crece en cada compilación. Si se renombra este archivo, GitHub vuelve a contar desde 1
+          # y Android rechazaría la actualización: habría que sumarle una cantidad.
+          VIERNES_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          if [ -n "$ALMACEN_BASE64" ]; then
+            export VIERNES_KEYSTORE="$RUNNER_TEMP/viernes.jks"
+            trap 'rm -f "$VIERNES_KEYSTORE"' EXIT
+            printf '%s' "$ALMACEN_BASE64" | tr -d '[:space:]' | base64 --decode > "$VIERNES_KEYSTORE"
+          else
+            echo "::warning::Sin clave de firma: este APK no se podrá instalar encima de otra versión (ver «Firma» en el README)."
+          fi
+          unset ALMACEN_BASE64
+          gradle --no-daemon assembleDebug
+
+      - name: Mostrar la firma
+        run: |
+          "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)apksigner" verify --print-certs \
+            app/build/outputs/apk/debug/app-debug.apk
 
       - name: Guardar el APK como artefacto
         uses: actions/upload-artifact@v4
