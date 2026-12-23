@@ -18,10 +18,13 @@ el chat y deja una notificación en la barra:
 
 - **Responder** escribe a Viernes sin salir de lo que estés haciendo.
 - **Activar voz / Quitar voz** decide si lee sus respuestas en voz alta.
-- **Oírme / No oírme** decide si se despierta con solo decir «viernes», sin aplausos. Solo reconoce cuando hay
-  sonido, pero tener el micrófono abierto gasta algo más de batería.
-
+- **No oírme** deja de atender órdenes y queda en espera: al oír «viernes» suena un pitido, dice «De vuelta, jefe» y
+  vuelve a escucharte. **Oírme** hace lo mismo sin tener que decirlo.
+- **Detener acción** aparece mientras trabaja, aquí y junto al orbe. Decir «viernes» también lo detiene en seco.
 - **Permitir / Rechazar** aparecen cuando Viernes quiere borrar algo.
+
+En espera solo reconoce cuando hay sonido, pero el micrófono sigue abierto y gasta algo más de batería. Para soltarlo,
+quita en la app la casilla «Con el chat abierto, esperar la palabra «viernes»».
 
 Necesita la app vinculada con **Vincular pantalla con Termux**. La notificación se quita sola al cerrar el chat.
 

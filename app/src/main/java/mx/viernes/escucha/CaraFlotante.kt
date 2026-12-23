@@ -33,7 +33,7 @@ package mx.viernes.escucha
  *        startForegroundService(Intent(this, CaraFlotanteService::class.java))
  *    Desde Termux:  termux-open-url viernes://cara   (cara.iniciar(burbuja=True) ya lo hace)
  *
- * Gestos: arrastrar = mover, toque = agrandar o achicar, mantener = cerrar.
+ * Gestos: arrastrar = mover, mantener = cerrar. Mientras Viernes trabaja aparece al lado «Detener acción».
  * Se cierra sola unos segundos después de que Viernes se cierra.
  */
 
@@ -47,6 +47,9 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.PixelFormat
+import android.graphics.Point
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -67,20 +70,37 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import org.json.JSONObject
 import android.widget.FrameLayout
+import android.widget.TextView
+import android.widget.Toast
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 private const val BASE = "http://127.0.0.1:8765"
+private const val DETENER = "Detener acción"
 
 class CaraFlotanteService : Service() {
 
     companion object {
+        @Volatile
         private var activa: CaraFlotanteService? = null
 
         /** Dentro del chat el orbe ya se ve arriba: la burbuja solo taparía los mensajes. */
         fun ajustar() {
-            activa?.burbuja?.visibility = if (ChatService.viendoChat) View.GONE else View.VISIBLE
+            activa?.ajustarVistas()
+        }
+
+        /**
+         * Viernes va a tocar esos puntos de la pantalla: si el orbe o su botón los tapan, se esconden (y devuelve
+         * true) hasta llamar a volver(). Sin esto podría tocar él mismo «Detener acción». No usar en el hilo principal.
+         */
+        fun apartar(puntos: List<Point>): Boolean = activa?.apartarse(puntos) ?: false
+
+        fun volver() {
+            activa?.let { it.ui.post { it.apartado = false; it.ajustarVistas() } }
         }
     }
 
@@ -88,6 +108,8 @@ class CaraFlotanteService : Service() {
     private var burbuja: FrameLayout? = null
     private var web: WebView? = null
     private var orbe: OrbeView? = null
+    private var detener: TextView? = null
+    private var apartado = false
     private val ui = Handler(Looper.getMainLooper())
     private var fallos = 0
 
@@ -164,14 +186,13 @@ class CaraFlotanteService : Service() {
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     private fun mostrar() {
         val d = resources.displayMetrics.density
-        val chico = (140 * d).toInt()
-        val grande = (240 * d).toInt()
+        val lado = (140 * d).toInt()
         val manager = getSystemService(WINDOW_SERVICE) as WindowManager
         wm = manager
 
         val lp = WindowManager.LayoutParams(
-            chico,
-            chico,
+            lado,
+            lado,
             if (Build.VERSION.SDK_INT >= 26) 2038 else 2002, // TYPE_APPLICATION_OVERLAY / TYPE_PHONE
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
@@ -179,7 +200,7 @@ class CaraFlotanteService : Service() {
             PixelFormat.TRANSLUCENT
         )
         lp.gravity = Gravity.TOP or Gravity.START
-        lp.x = resources.displayMetrics.widthPixels - chico - (12 * d).toInt()
+        lp.x = resources.displayMetrics.widthPixels - lado - (12 * d).toInt()
         lp.y = (100 * d).toInt()
 
         val raiz = FrameLayout(this)
@@ -227,7 +248,6 @@ class CaraFlotanteService : Service() {
         var tx = 0f
         var ty = 0f
         var movio = false
-        var amplio = false
         capa.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
@@ -245,21 +265,11 @@ class CaraFlotanteService : Service() {
                         lp.x = x0 + dx.toInt()
                         lp.y = y0 + dy.toInt()
                         manager.updateViewLayout(raiz, lp)
+                        colocarDetener()
                     }
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!movio) {
-                        if (e.eventTime - e.downTime > 700) {
-                            stopSelf()
-                        } else {
-                            amplio = !amplio
-                            val lado = if (amplio) grande else chico
-                            lp.width = lado
-                            lp.height = lado
-                            manager.updateViewLayout(raiz, lp)
-                            raiz.post { raiz.invalidateOutline() }
-                        }
-                    }
+                    if (!movio && e.eventTime - e.downTime > 700) stopSelf()
                 }
             }
             true
@@ -267,6 +277,7 @@ class CaraFlotanteService : Service() {
 
         manager.addView(raiz, lp)
         burbuja = raiz
+        crearDetener(manager)
         activa = this
         ajustar()
         web = pagina
@@ -279,6 +290,101 @@ class CaraFlotanteService : Service() {
                 if (actual != null && actual.progress < 100) usarOrbeNativo()
             }, 10000L)
         }
+    }
+
+    // ---------------------------------------------------------------- botón «Detener acción»
+
+    private fun crearDetener(manager: WindowManager) {
+        val d = resources.displayMetrics.density
+        val b = TextView(this)
+        b.text = DETENER
+        b.setTextColor(Color.WHITE)
+        b.textSize = 15f
+        b.setTypeface(null, Typeface.BOLD)
+        b.gravity = Gravity.CENTER
+        b.minHeight = (48 * d).toInt()
+        b.setPadding((20 * d).toInt(), 0, (20 * d).toInt(), 0)
+        val fondo = GradientDrawable()
+        fondo.setColor(0xFFC62828.toInt())
+        fondo.cornerRadius = 24 * d
+        b.background = fondo
+        b.visibility = View.GONE
+        b.setOnClickListener {
+            b.isEnabled = false
+            b.text = "Deteniendo…"
+            thread {
+                val r = ChatCliente.pedir(this, "POST", "/api/detener", JSONObject())
+                if (r.codigo != 200) {
+                    ui.post {
+                        b.isEnabled = true
+                        b.text = DETENER
+                        Toast.makeText(this, "No pude detenerlo: el chat no contesta.", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        lp.gravity = Gravity.TOP or Gravity.START
+        manager.addView(b, lp)
+        detener = b
+    }
+
+    /** Debajo del orbe, o encima si ya no cabe. */
+    private fun colocarDetener() {
+        val b = detener ?: return
+        val raiz = burbuja ?: return
+        val o = raiz.layoutParams as WindowManager.LayoutParams
+        val lp = b.layoutParams as WindowManager.LayoutParams
+        val m = resources.displayMetrics
+        val margen = (8 * m.density).toInt()
+        b.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        lp.x = (o.x + (o.width - b.measuredWidth) / 2).coerceIn(margen, maxOf(margen, m.widthPixels - b.measuredWidth - margen))
+        val abajo = o.y + o.height + margen
+        lp.y = if (abajo + b.measuredHeight + margen <= m.heightPixels) abajo else o.y - b.measuredHeight - margen
+        wm?.updateViewLayout(b, lp)
+    }
+
+    private fun ajustarVistas() {
+        val oculto = ChatService.viendoChat || apartado
+        burbuja?.visibility = if (oculto) View.GONE else View.VISIBLE
+        val b = detener ?: return
+        val ocupado = ChatNotificacion.datos.ocupado
+        if (!ocupado) {
+            b.isEnabled = true
+            b.text = DETENER
+        } else if (b.visibility != View.VISIBLE) {
+            colocarDetener()
+        }
+        b.visibility = if (ocupado && !oculto) View.VISIBLE else View.GONE
+    }
+
+    private fun apartarse(puntos: List<Point>): Boolean {
+        val listo = CountDownLatch(1)
+        val tapaba = AtomicBoolean(false)
+        ui.post {
+            val vistas = listOfNotNull(burbuja, detener).filter { it.visibility == View.VISIBLE }
+            if (vistas.any { v -> puntos.any { contiene(v, it) } }) {
+                tapaba.set(true)
+                apartado = true
+                ajustarVistas()
+            }
+            listo.countDown()
+        }
+        listo.await(1, TimeUnit.SECONDS)
+        if (tapaba.get()) Thread.sleep(150) // lo que tarda Android en quitar la ventana
+        return tapaba.get()
+    }
+
+    private fun contiene(v: View, p: Point): Boolean {
+        val esquina = IntArray(2)
+        v.getLocationOnScreen(esquina)
+        return p.x >= esquina[0] && p.x < esquina[0] + v.width && p.y >= esquina[1] && p.y < esquina[1] + v.height
     }
 
     // Orbe propio: se usa si el WebView no puede mostrar la cara web; sigue el estado de Viernes.
@@ -322,6 +428,11 @@ class CaraFlotanteService : Service() {
             burbuja?.let { wm?.removeView(it) }
         } catch (e: Exception) {
         }
+        try {
+            detener?.let { wm?.removeView(it) }
+        } catch (e: Exception) {
+        }
+        detener = null
         try {
             web?.destroy()
         } catch (e: Exception) {

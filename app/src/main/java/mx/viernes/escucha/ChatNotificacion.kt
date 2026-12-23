@@ -44,6 +44,10 @@ object ChatNotificacion {
         val fase: String = "reposo",
         val voz: Boolean = false,
         val nota: String = "",
+        /** Hay una orden en marcha, que se puede detener. */
+        val ocupado: Boolean = false,
+        /** Está en una conversación por voz; si no, solo espera la palabra «viernes». */
+        val atiende: Boolean = false,
         val id: String = "",
         val mensajes: List<Mensaje> = emptyList(),
         val pendientes: List<Mensaje> = emptyList(),
@@ -163,14 +167,29 @@ object ChatNotificacion {
                     if (d.voz) "Quitar voz" else "Activar voz", voz
                 ).build()
             )
-            if (EscuchaService.puedeOir(c)) {
-                val oir = PendingIntent.getService(
-                    c, 24, Intent(c, EscuchaService::class.java).setAction(EscuchaService.ACCION_ALTERNAR_CHAT), fijos
+            // Android solo enseña tres botones: mientras trabaja, el tercero es el de detenerlo.
+            if (d.ocupado) {
+                val parar = PendingIntent.getService(
+                    c, 27, Intent(c, ChatService::class.java).setAction(ChatService.ACCION_PARAR), fijos
                 )
                 n.addAction(
                     Notification.Action.Builder(
-                        icono(c, android.R.drawable.ic_btn_speak_now),
-                        if (oyendo(c)) "No oírme" else "Oírme", oir
+                        icono(c, android.R.drawable.ic_menu_close_clear_cancel), "Detener acción", parar
+                    ).build()
+                )
+            } else if (EscuchaService.puedeOir(c)) {
+                val oir = if (d.atiende) {
+                    PendingIntent.getService(
+                        c, 28, Intent(c, ChatService::class.java).setAction(ChatService.ACCION_DORMIR), fijos
+                    )
+                } else {
+                    PendingIntent.getService(
+                        c, 24, Intent(c, EscuchaService::class.java).setAction(EscuchaService.ACCION_ATENDER), fijos
+                    )
+                }
+                n.addAction(
+                    Notification.Action.Builder(
+                        icono(c, android.R.drawable.ic_btn_speak_now), if (d.atiende) "No oírme" else "Oírme", oir
                     ).build()
                 )
             }

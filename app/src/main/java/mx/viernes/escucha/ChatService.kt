@@ -26,6 +26,8 @@ class ChatService : Service() {
         const val ACCION_RESPONDER = "mx.viernes.escucha.RESPONDER"
         const val ACCION_HABLAR = "mx.viernes.escucha.HABLAR"
         const val ACCION_CALLAR = "mx.viernes.escucha.CALLAR"
+        const val ACCION_DORMIR = "mx.viernes.escucha.DORMIR"
+        const val ACCION_PARAR = "mx.viernes.escucha.PARAR"
         const val ACCION_PERMITIR = "mx.viernes.escucha.PERMITIR"
         const val ACCION_RECHAZAR = "mx.viernes.escucha.RECHAZAR"
         const val EXTRA_PERMISO = "permiso"
@@ -77,6 +79,8 @@ class ChatService : Service() {
             }
             ACCION_HABLAR -> cambiarVoz(true)
             ACCION_CALLAR -> cambiarVoz(false)
+            ACCION_DORMIR -> pedir("/api/oir", JSONObject().put("activa", false))
+            ACCION_PARAR -> pedir("/api/detener", JSONObject())
             ACCION_PERMITIR -> decidir(intent.getStringExtra(EXTRA_PERMISO), true)
             ACCION_RECHAZAR -> decidir(intent.getStringExtra(EXTRA_PERMISO), false)
         }
@@ -88,6 +92,7 @@ class ChatService : Service() {
         activo = null
         Estado.modoChat = false
         ChatNotificacion.datos = ChatNotificacion.Datos()
+        CaraFlotanteService.ajustar()
         ui.removeCallbacksAndMessages(null)
         envios.shutdownNow()
         super.onDestroy()
@@ -169,12 +174,15 @@ class ChatService : Service() {
         cambiar {
             it.copy(
                 conectado = true, permiso = permiso, fase = fase, voz = j.optBoolean("voz"), nota = j.optString("nota"),
+                ocupado = j.optBoolean("ocupado"), atiende = j.optBoolean("oye"),
                 id = j.optString("id"), mensajes = mensajes
             )
         }
         Estado.faseChat = fase
         Estado.modoChat = Ajustes.oirEnChat(this)
-        coordinarMicrofono(j.optBoolean("sesion"))
+        // El micrófono no se pausa con el chat abierto: así «viernes» también detiene lo que esté haciendo.
+        if (Estado.pausaHastaMs > 0L) Estado.reanudar = true
+        if (antes.ocupado != j.optBoolean("ocupado")) ui.post { CaraFlotanteService.ajustar() }
 
         // Una respuesta nueva suena y se asoma, salvo que ya la esté viendo o la vaya a oír.
         val respuesta = mensajes.lastOrNull { it.rol != "usuario" }?.hora ?: 0L
@@ -183,21 +191,6 @@ class ChatService : Service() {
         val pidePermiso = permiso != null && permiso.id != antes.permiso?.id
         val alertar = !viendoChat && (pidePermiso || (esNueva && !j.optBoolean("voz")))
         if (alertar || ChatNotificacion.datos != antes) mostrar(alertar)
-    }
-
-    /** Mientras Viernes oye la orden, EscuchaService le presta el micrófono; al terminar vuelve a buscar «viernes». */
-    private fun coordinarMicrofono(sesion: Boolean) {
-        val ahora = System.currentTimeMillis()
-        val pausa = Estado.pausaHastaMs
-        if (sesion) {
-            if (pausa == 0L) {
-                Estado.reanudar = false
-                Estado.pausaHastaMs = ahora + EscuchaService.PAUSA_MAXIMA_MS
-            }
-        } else if (pausa > 0L && ahora > pausa - EscuchaService.PAUSA_MAXIMA_MS + 3000L) {
-            // Los 3 s evitan soltarla justo cuando acaba de pedirse la conversación.
-            Estado.reanudar = true
-        }
     }
 
     // ---------------------------------------------------------------- acciones de la notificación
@@ -223,10 +216,16 @@ class ChatService : Service() {
         this, "POST", "/api/mensajes", JSONObject().put("id", id).put("texto", texto).put("esperar", true), TURNO_MS
     )
 
-    private fun cambiarVoz(activa: Boolean) {
+    private fun cambiarVoz(activa: Boolean) = pedir("/api/voz", JSONObject().put("activa", activa))
+
+    private fun pedir(ruta: String, cuerpo: JSONObject) {
         Thread {
-            val r = ChatCliente.pedir(this, "POST", "/api/voz", JSONObject().put("activa", activa))
-            if (r.codigo != 200) aviso("No pude cambiar la voz: el chat no contesta.")
+            val r = ChatCliente.pedir(this, "POST", ruta, cuerpo)
+            if (r.codigo == 404) {
+                aviso("Actualiza Viernes en Termux para usar este botón.")
+            } else if (r.codigo != 200) {
+                aviso("No pude hacerlo: el chat no contesta.")
+            }
         }.start()
     }
 

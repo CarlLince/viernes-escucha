@@ -32,19 +32,19 @@ object Ajustes {
     }
 
     /** Nivel de 1 (muy estricto) a 5 (muy sensible). */
-    fun sensibilidad(c: Context): Int = prefs(c).getInt("sensibilidad", 3).coerceIn(1, 5)
+    fun sensibilidad(c: Context): Int = prefs(c).getInt("nivelAplausos", 5).coerceIn(1, 5)
 
     /** 2 aplausos normalmente; 3 para lugares ruidosos. */
     fun aplausos(c: Context): Int = if (prefs(c).getInt("aplausos", 2) >= 3) 3 else 2
 
     fun guardarAplausos(c: Context, sensibilidad: Int, aplausos: Int) {
         prefs(c).edit()
-            .putInt("sensibilidad", sensibilidad.coerceIn(1, 5))
+            .putInt("nivelAplausos", sensibilidad.coerceIn(1, 5))
             .putInt("aplausos", if (aplausos >= 3) 3 else 2)
             .apply()
     }
 
-    /** Con el chat abierto, oír todo el tiempo si dicen «viernes». Se cambia desde la notificación. */
+    /** Con el chat abierto, oír todo el tiempo si dicen «viernes». Se apaga en la app. */
     fun oirEnChat(c: Context): Boolean = prefs(c).getBoolean("oirEnChat", true)
 
     fun guardarOirEnChat(c: Context, valor: Boolean) {

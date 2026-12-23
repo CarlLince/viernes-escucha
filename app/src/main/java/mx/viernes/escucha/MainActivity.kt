@@ -60,6 +60,11 @@ class MainActivity : Activity() {
         agregarTexto(raiz, "Deja una notificación para escribirle desde cualquier app. Necesita «Vincular pantalla con Termux», más abajo.")
         agregarBoton(raiz, "Abrir el chat") { startActivity(Intent(this, ChatActivity::class.java)) }
         agregarBoton(raiz, "Cerrar el chat") { cerrarChat() }
+        val oirNombre = CheckBox(this)
+        oirNombre.text = "Con el chat abierto, esperar la palabra «viernes» (usa el micrófono todo el tiempo)"
+        oirNombre.isChecked = Ajustes.oirEnChat(this)
+        oirNombre.setOnCheckedChangeListener { _, marcado -> esperarNombre(marcado) }
+        raiz.addView(oirNombre)
 
         agregarTexto(raiz, "Ajustes", true)
         agregarTexto(raiz, "Comando que se ejecuta en Termux")
@@ -164,6 +169,16 @@ class MainActivity : Activity() {
             val r = ChatCliente.pedir(applicationContext, "POST", "/api/cerrar", org.json.JSONObject())
             handler.post { aviso(if (r.codigo == 200) "Chat cerrado" else "El chat no estaba abierto") }
         }.start()
+    }
+
+    private fun esperarNombre(activar: Boolean) {
+        Ajustes.guardarOirEnChat(this, activar)
+        if (!activar) {
+            Estado.modoChat = false // la escucha lo ve y suelta el micrófono
+        } else if (ChatNotificacion.datos.conectado) {
+            EscuchaService.iniciarEnChat(this)
+        }
+        ChatService.refrescar()
     }
 
     private fun iniciar(minutos: Int) {

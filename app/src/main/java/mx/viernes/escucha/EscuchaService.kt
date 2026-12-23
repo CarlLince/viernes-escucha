@@ -40,7 +40,7 @@ class EscuchaService : Service() {
         const val EXTRA_SEGUNDOS_VENTANA = "segundos_ventana"
         const val ACCION_DETENER = "mx.viernes.escucha.DETENER"
         const val ACCION_CHAT = "mx.viernes.escucha.CHAT"
-        const val ACCION_ALTERNAR_CHAT = "mx.viernes.escucha.ALTERNAR_CHAT"
+        const val ACCION_ATENDER = "mx.viernes.escucha.ATENDER"
         private const val CANAL = "escucha"
         private const val ID_NOTIFICACION = 1
         private const val FRECUENCIA = 16000
@@ -139,8 +139,8 @@ class EscuchaService : Service() {
             escucharChat()
             return START_NOT_STICKY
         }
-        if (intent?.action == ACCION_ALTERNAR_CHAT) {
-            alternarChat()
+        if (intent?.action == ACCION_ATENDER) {
+            atenderOrdenes()
             return START_NOT_STICKY
         }
         if (hilo?.isAlive == true) {
@@ -218,17 +218,14 @@ class EscuchaService : Service() {
         ChatService.refrescar()
     }
 
-    /** Botón «Oírme / No oírme» de la notificación. */
-    private fun alternarChat() {
-        val encender = !ChatNotificacion.oyendo(this)
-        Ajustes.guardarOirEnChat(this, encender)
-        if (encender) {
-            escucharChat()
-        } else {
-            Estado.modoChat = false // el bucle lo ve y suelta el micrófono
-            ChatService.refrescar()
-            if (hilo?.isAlive != true) stopSelf()
-        }
+    /** Botón «Oírme» de la notificación: lo mismo que decir «viernes». */
+    private fun atenderOrdenes() {
+        Ajustes.guardarOirEnChat(this, true)
+        escucharChat()
+        Thread {
+            val r = ChatCliente.pedir(this, "POST", "/api/oir", JSONObject().put("activa", true))
+            if (r.codigo == 200) pitido() else Estado.mensaje = "El chat no contestó al pedirle que escuche."
+        }.start()
     }
 
     /** Escuchaba solo por el chat y ahora piden la escucha normal: sigue la misma, aunque el chat se cierre. */
@@ -358,7 +355,8 @@ class EscuchaService : Service() {
             } catch (e: Exception) {
                 // ya estaba detenido
             }
-            MicServidor.soltar(oyente)
+            // Al reanudar, el bucle sigue mandándole audio: soltarlo cortaría la orden a la mitad.
+            if (!Estado.reanudar) MicServidor.soltar(oyente)
         }
     }
 
@@ -549,8 +547,8 @@ class EscuchaService : Service() {
                     var dicho = false
                     if (!Estado.modoChat) {
                         dicho = palabra.acceptWaveForm(bloque, TAMANO_BLOQUE) && evaluarPalabra(palabra.result) == 1
-                    } else if (Estado.faseChat == "hablando") {
-                        // Es la voz de Viernes por el altavoz: no debe despertarse a sí mismo.
+                    } else if (Estado.faseChat == "hablando" || Estado.faseChat == "escuchando" || MicServidor.cliente != null) {
+                        // Suena la voz de Viernes (no debe despertarse solo) o ya está oyendo una orden.
                         puerta.reiniciar()
                         palabra.reset()
                     } else {
@@ -660,8 +658,11 @@ class EscuchaService : Service() {
                 Estado.ultimaActivacion = hora() + " (despertar tcp)"
                 Estado.fase = "Enviado «despertar» a Viernes"
                 pitido()
-                Estado.reanudar = false
-                Estado.pausaHastaMs = System.currentTimeMillis() + PAUSA_MAXIMA_MS
+                if (!Estado.modoChat) {
+                    // Con el chat no hay pausa: se sigue oyendo «viernes» para detener lo que esté haciendo.
+                    Estado.reanudar = false
+                    Estado.pausaHastaMs = System.currentTimeMillis() + PAUSA_MAXIMA_MS
+                }
             } else if (Estado.modoChat) {
                 Estado.mensaje = "Oí «viernes», pero el chat no contestó."
             } else {

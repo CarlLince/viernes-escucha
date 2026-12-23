@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
+import android.graphics.Point
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
@@ -375,8 +376,22 @@ class PantallaService : AccessibilityService() {
         return true
     }
 
-    private fun gesto(g: GestureDescription): JSONObject {
+    /** El orbe y «Detener acción» flotan sobre las apps: se apartan si taparían el toque. */
+    private fun sinEstorbo(puntos: List<Point>, hacer: () -> JSONObject): JSONObject {
+        val apartado = CaraFlotanteService.apartar(puntos)
+        try {
+            return hacer()
+        } finally {
+            if (apartado) CaraFlotanteService.volver()
+        }
+    }
+
+    private fun gesto(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long): JSONObject {
         if (!limiteOk()) return fallo("Demasiados toques seguidos. Espera unos segundos.")
+        return sinEstorbo(listOf(Point(x1, y1))) { hacerGesto(trazo(x1, y1, x2, y2, ms)) }
+    }
+
+    private fun hacerGesto(g: GestureDescription): JSONObject {
         val fin = CountDownLatch(1)
         val exito = AtomicBoolean(false)
         val enviado = dispatchGesture(g, object : AccessibilityService.GestureResultCallback() {
@@ -405,7 +420,7 @@ class PantallaService : AccessibilityService() {
         val destino = nodoEn(x, y)
         val riesgo = if (destino != null) riesgoDe(destino) else null
         if (riesgo != null && !p.optBoolean("confirmo", false)) return pedirPermiso(riesgo)
-        return gesto(trazo(x, y, x, y, if (p.optBoolean("largo", false)) 800L else 60L))
+        return gesto(x, y, x, y, if (p.optBoolean("largo", false)) 800L else 60L)
     }
 
     private fun buscarTexto(
@@ -449,7 +464,7 @@ class PantallaService : AccessibilityService() {
         val y = r.centerY().coerceIn(1, m.heightPixels - 1)
         val riesgo = riesgoDe(nodo)
         if (riesgo != null && !p.optBoolean("confirmo", false)) return pedirPermiso(riesgo)
-        val resultado = gesto(trazo(x, y, x, y, 60L))
+        val resultado = gesto(x, y, x, y, 60L)
         if (resultado.optBoolean("ok")) {
             val nombre = limpio(nodo.text).ifEmpty { limpio(nodo.contentDescription) }
             resultado.put("tocado", nombre + " (" + x + "," + y + ")")
@@ -460,7 +475,7 @@ class PantallaService : AccessibilityService() {
 
     private fun deslizar(p: JSONObject): JSONObject {
         val ms = p.optLong("ms", 300L).coerceIn(50L, 15000L)
-        return gesto(trazo(p.optInt("x1"), p.optInt("y1"), p.optInt("x2"), p.optInt("y2"), ms))
+        return gesto(p.optInt("x1"), p.optInt("y1"), p.optInt("x2"), p.optInt("y2"), ms)
     }
 
     private fun gestoMulti(g: GestureDescription, esperaMs: Long): JSONObject {
@@ -495,6 +510,7 @@ class PantallaService : AccessibilityService() {
         val m = resources.displayMetrics
         val b = GestureDescription.Builder()
         var finMs = 0L
+        val inicios = ArrayList<Point>()
         for (i in 0 until trazos.length()) {
             val t = trazos.optJSONObject(i) ?: return fallo("Trazo inválido")
             val x1 = t.optInt("x1", -1)
@@ -511,24 +527,24 @@ class PantallaService : AccessibilityService() {
             val camino = android.graphics.Path()
             camino.moveTo(x1.toFloat(), y1.toFloat())
             camino.lineTo(x2.toFloat(), y2.toFloat())
+            inicios.add(Point(x1, y1))
             b.addStroke(GestureDescription.StrokeDescription(camino, ini, ms))
             if (ini + ms > finMs) finMs = ini + ms
         }
-        return gestoMulti(b.build(), finMs)
+        return sinEstorbo(inicios) { gestoMulti(b.build(), finMs) }
     }
 
     private fun desplazar(p: JSONObject): JSONObject {
         val m = resources.displayMetrics
         val w = m.widthPixels
         val h = m.heightPixels
-        val g = when (p.optString("direccion", "")) {
-            "abajo" -> trazo(w / 2, h * 7 / 10, w / 2, h * 3 / 10, 350L)
-            "arriba" -> trazo(w / 2, h * 3 / 10, w / 2, h * 7 / 10, 350L)
-            "derecha" -> trazo(w * 8 / 10, h / 2, w * 2 / 10, h / 2, 350L)
-            "izquierda" -> trazo(w * 2 / 10, h / 2, w * 8 / 10, h / 2, 350L)
-            else -> return fallo("La dirección debe ser arriba, abajo, izquierda o derecha")
+        return when (p.optString("direccion", "")) {
+            "abajo" -> gesto(w / 2, h * 7 / 10, w / 2, h * 3 / 10, 350L)
+            "arriba" -> gesto(w / 2, h * 3 / 10, w / 2, h * 7 / 10, 350L)
+            "derecha" -> gesto(w * 8 / 10, h / 2, w * 2 / 10, h / 2, 350L)
+            "izquierda" -> gesto(w * 2 / 10, h / 2, w * 8 / 10, h / 2, 350L)
+            else -> fallo("La dirección debe ser arriba, abajo, izquierda o derecha")
         }
-        return gesto(g)
     }
 
     private fun escribir(p: JSONObject): JSONObject {
