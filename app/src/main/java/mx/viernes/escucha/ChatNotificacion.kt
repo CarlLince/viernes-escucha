@@ -88,7 +88,9 @@ object ChatNotificacion {
         d.fase == "pensando" -> "Trabajando…"
         d.fase == "hablando" -> "Hablando…"
         d.nota.isNotEmpty() -> d.nota
-        oyendo(c) -> "Di «viernes» para hablarme"
+        d.atiende -> "Te escucho…"
+        oyendo(c) -> "En espera: di «viernes»"
+        EscuchaService.puedeOir(c) -> "No te escucho"
         else -> "En línea"
     }
 
@@ -189,7 +191,7 @@ object ChatNotificacion {
                 }
                 n.addAction(
                     Notification.Action.Builder(
-                        icono(c, android.R.drawable.ic_btn_speak_now), if (d.atiende) "No oírme" else "Oírme", oir
+                        icono(c, android.R.drawable.ic_btn_speak_now), if (d.atiende) "Deja de oírme" else "Escúchame", oir
                     ).build()
                 )
             }

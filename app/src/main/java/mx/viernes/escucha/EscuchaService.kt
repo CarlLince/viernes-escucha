@@ -218,7 +218,7 @@ class EscuchaService : Service() {
         ChatService.refrescar()
     }
 
-    /** Botón «Oírme» de la notificación: lo mismo que decir «viernes». */
+    /** Botón «Escúchame» de la notificación: lo mismo que decir «viernes». */
     private fun atenderOrdenes() {
         Ajustes.guardarOirEnChat(this, true)
         escucharChat()

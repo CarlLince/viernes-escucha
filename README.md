@@ -18,8 +18,9 @@ el chat y deja una notificación en la barra:
 
 - **Responder** escribe a Viernes sin salir de lo que estés haciendo.
 - **Activar voz / Quitar voz** decide si lee sus respuestas en voz alta.
-- **No oírme** deja de atender órdenes y queda en espera: al oír «viernes» suena un pitido, dice «De vuelta, jefe» y
-  vuelve a escucharte. **Oírme** hace lo mismo sin tener que decirlo.
+- **Deja de oírme** aparece mientras te escucha: al tocarlo queda en espera. Al oír «viernes» suena un pitido, dice
+  «De vuelta, jefe» y vuelve a escucharte. **Escúchame** aparece en espera y hace lo mismo sin tener que decirlo.
+  Arriba se lee cómo está ahora: «Te escucho…» o «En espera: di «viernes»».
 - **Detener acción** aparece mientras trabaja, aquí y junto al orbe. Decir «viernes» también lo detiene en seco.
 - **Permitir / Rechazar** aparecen cuando Viernes quiere borrar algo.
 
